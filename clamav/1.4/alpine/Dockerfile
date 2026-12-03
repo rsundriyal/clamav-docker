@@ -146,7 +146,11 @@ RUN addgroup -g 1000 -S clamav && \
     install -d -m 700 -g clamav -o clamav /run/clamav && \
     sed -i 's|^LocalSocket .*|LocalSocket /run/clamav/clamd.sock|' /etc/clamav/clamd.conf && \
     sed -i 's|^NotifyClamd .*|# &|' /etc/clamav/freshclam.conf && \
-    sed -i 's|^ClamdSocket .*|# &|' /etc/clamav/clamav-milter.conf
+    sed -i 's|^ClamdSocket .*|# &|' /etc/clamav/clamav-milter.conf && \
+    if [ -d /etc/clamav/certs ]; then \
+        mkdir -p /usr/local/share/clamav && \
+        cp -a /etc/clamav/certs /usr/local/share/clamav/; \
+    fi
 
 COPY "./scripts/docker-entrypoint-unprivileged.sh" "/init-unprivileged"
 

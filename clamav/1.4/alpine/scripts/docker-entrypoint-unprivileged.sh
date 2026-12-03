@@ -6,6 +6,11 @@
 
 set -eu
 
+# A mount over /etc/clamav can hide the image's CVD verification certificates.
+if [ -z "${CVD_CERTS_DIR+x}" ] && [ ! -d /etc/clamav/certs ] && [ -d /usr/local/share/clamav/certs ]; then
+    export CVD_CERTS_DIR=/usr/local/share/clamav/certs
+fi
+
 # Run explicit commands directly, as the image's configured user.
 if [ "$#" -gt 0 ] && [ "${1#-}" = "$1" ] && command -v "$1" >/dev/null 2>&1; then
     exec "$@"
@@ -15,6 +20,8 @@ umask 077
 runtime_dir=/run/clamav
 clamd_conf="$runtime_dir/clamd.conf"
 freshclam_conf="$runtime_dir/freshclam.conf"
+no_clamd=${CLAMAV_NO_CLAMD:-false}
+no_freshclamd=${CLAMAV_NO_FRESHCLAMD:-false}
 
 # Replace active or commented options and append new options. Keep the value
 # verbatim, including characters such as slashes, ampersands and equals signs.
@@ -70,22 +77,31 @@ config_value() {
     ' "$2"
 }
 
-write_config CLAMD_CONF_ /etc/clamav/clamd.conf "$clamd_conf"
-# In TCP-only mode clamdscan needs an explicit address, even when ClamD
-# would otherwise bind all interfaces. Respect every explicit override.
-if ! grep -Eq '^[[:space:]]*(LocalSocket|TCPAddr)[[:space:]]' "$clamd_conf"; then
-    printf '%s\n' 'TCPAddr 0.0.0.0' >> "$clamd_conf"
-fi
+prepare_clamd_config() {
+    write_config CLAMD_CONF_ /etc/clamav/clamd.conf "$clamd_conf"
+    # In TCP-only mode clamdscan needs an explicit address, even when ClamD
+    # would otherwise bind all interfaces.
+    if ! grep -Eq '^[[:space:]]*(LocalSocket|TCPAddr)[[:space:]]' "$clamd_conf"; then
+        printf '%s\n' 'TCPAddr 0.0.0.0' >> "$clamd_conf"
+    fi
+}
+
+prepare_freshclam_config() {
+    write_config FRESHCLAM_CONF_ /etc/clamav/freshclam.conf "$1" NotifyClamd "${2:-}"
+}
+
 if [ "$#" -gt 0 ] && [ "${1#-}" != "$1" ]; then
+    prepare_clamd_config
     exec clamd --config-file="$clamd_conf" "$@"
 fi
 
-if [ "${CLAMAV_NO_CLAMD:-false}" = true ]; then
-    write_config FRESHCLAM_CONF_ /etc/clamav/freshclam.conf "$freshclam_conf" NotifyClamd
-    database_conf="$freshclam_conf"
-else
-    write_config FRESHCLAM_CONF_ /etc/clamav/freshclam.conf "$freshclam_conf" NotifyClamd "$clamd_conf"
+database_conf=
+if [ "$no_clamd" != true ]; then
+    prepare_clamd_config
     database_conf="$clamd_conf"
+elif [ "$no_freshclamd" != true ]; then
+    prepare_freshclam_config "$freshclam_conf"
+    database_conf="$freshclam_conf"
 fi
 
 children=
@@ -112,7 +128,7 @@ run_startup() {
     return "$status"
 }
 
-if [ "${CLAMAV_NO_CLAMD:-false}" != true ] || [ "${CLAMAV_NO_FRESHCLAMD:-false}" != true ]; then
+if [ -n "$database_conf" ]; then
     database_dir=$(config_value DatabaseDirectory "$database_conf")
     database_dir=${database_dir:-/var/lib/clamav}
 
@@ -120,17 +136,20 @@ if [ "${CLAMAV_NO_CLAMD:-false}" != true ] || [ "${CLAMAV_NO_FRESHCLAMD:-false}"
     # suppress the initial download. A usable cache needs no network access.
     probe="$runtime_dir/database-probe"
     printf '%s\n' 'ClamAV database startup check' > "$probe"
-    if ! run_startup clamscan --database="$database_dir" --quiet --no-summary "$probe"; then
+    probe_status=0
+    run_startup clamscan --database="$database_dir" --quiet --no-summary "$probe" || probe_status=$?
+    # Status 1 means a signature matched the probe, so the database loaded.
+    if [ "$probe_status" -gt 1 ]; then
         echo "Downloading the initial ClamAV database"
         initial_conf="$runtime_dir/freshclam-initial.conf"
-        write_config '' "$freshclam_conf" "$initial_conf" NotifyClamd
+        prepare_freshclam_config "$initial_conf"
         run_startup freshclam --foreground --stdout --config-file="$initial_conf"
         rm -f "$initial_conf"
     fi
     rm -f "$probe"
 fi
 
-if [ "${CLAMAV_NO_CLAMD:-false}" != true ]; then
+if [ "$no_clamd" != true ]; then
     echo "Starting ClamD"
     clamd --foreground --config-file="$clamd_conf" &
     children=$!
@@ -146,10 +165,13 @@ if [ "${CLAMAV_NO_CLAMD:-false}" != true ]; then
     done
 fi
 
-if [ "${CLAMAV_NO_FRESHCLAMD:-false}" != true ]; then
+if [ "$no_freshclamd" != true ]; then
+    if [ "$no_clamd" != true ]; then
+        prepare_freshclam_config "$freshclam_conf" "$clamd_conf"
+    fi
     echo "Starting FreshClam"
-    checks=${FRESHCLAM_CHECKS:-${FRESHCLAM_CONF_Checks:-1}}
-    freshclam --daemon --foreground --stdout --checks="$checks" \
+    checks=${FRESHCLAM_CHECKS:-$(config_value Checks "$freshclam_conf")}
+    freshclam --daemon --foreground --stdout --checks="${checks:-1}" \
         --config-file="$freshclam_conf" &
     freshclam_pid=$!
 fi
@@ -160,6 +182,9 @@ if [ "${CLAMAV_NO_MILTERD:-true}" != true ]; then
     cat /etc/clamav/clamav-milter.conf > "$milter_conf"
     # ClamdSocket is repeatable. Keep every endpoint from the supplied config.
     if ! grep -Eq '^[[:space:]]*ClamdSocket[[:space:]]' "$milter_conf"; then
+        if [ "$no_clamd" = true ]; then
+            prepare_clamd_config
+        fi
         local_socket=$(config_value LocalSocket "$clamd_conf")
         if [ -n "$local_socket" ]; then
             milter_endpoint="unix:$local_socket"

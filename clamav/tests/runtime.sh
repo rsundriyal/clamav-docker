@@ -19,7 +19,7 @@ mirror=
 volumes=
 network_created=false
 bind=
-owner="$(id -u):$(id -g)"
+host_owner="$(id -u):$(id -g)"
 
 cleanup() {
     for container in $containers $mirror; do
@@ -35,7 +35,7 @@ cleanup() {
     fi
     if [ -n "$bind" ]; then
         "$engine" run --rm --user 0:0 --entrypoint chown \
-            --mount "$bind" "$base" -R "$owner" /var/lib/clamav >/dev/null || :
+            --mount "$bind" "$base" -R "$host_owner" /var/lib/clamav >/dev/null || :
     fi
     rm -rf "$scratch"
 }
@@ -96,8 +96,10 @@ check_process() {
 stop_cleanly() {
     "$engine" stop -t 15 "$container" >/dev/null
     [ "$("$engine" inspect --format '{{.State.ExitCode}}' "$container")" -eq 0 ]
-    "$engine" cp "$container:/var/log/clamav/clamd.log" "$scratch/stopped.log"
-    grep -q -- '--- Stopped at' "$scratch/stopped.log"
+    if [ "${1:-clamd}" = clamd ]; then
+        "$engine" cp "$container:/var/log/clamav/clamd.log" "$scratch/stopped.log"
+        grep -q -- '--- Stopped at' "$scratch/stopped.log"
+    fi
     "$engine" rm "$container" >/dev/null
     containers=
 }
@@ -149,6 +151,52 @@ ping_tcp "$container" 13310
     clamdscan --config-file=/run/clamav/clamd.conf /tmp/check.txt
 '
 stop_cleanly
+
+echo 'Checking startup with only the enabled service config mounted'
+mkdir "$scratch/clamd-only" "$scratch/freshclam-only"
+"$engine" run --rm --network none --entrypoint cat "$preloaded" /etc/clamav/clamd.conf \
+    > "$scratch/clamd-only/clamd.conf"
+cat > "$scratch/freshclam-only/freshclam.conf" <<'CONF'
+DatabaseOwner clamav
+Checks 12
+PrivateMirror http://127.0.0.1:1
+MaxAttempts 1
+CONF
+chmod 755 "$scratch/clamd-only" "$scratch/freshclam-only"
+chmod 644 "$scratch/clamd-only/clamd.conf" "$scratch/freshclam-only/freshclam.conf"
+
+make_volume "$name-clamd-only"
+# This signature deliberately matches the startup probe. The database is usable.
+"$engine" run --rm --network none --user 0:0 --entrypoint sh \
+    --mount "source=$name-clamd-only,target=/var/lib/clamav" "$base" -ec '
+        printf "%s\n" "RuntimeProbeTest:0:*:436c616d4156206461746162617365207374617274757020636865636b" \
+            > /var/lib/clamav/local.ndb
+        chown -R 1000:1000 /var/lib/clamav
+    '
+start clamd-only --network none --cap-drop ALL --security-opt no-new-privileges \
+    --mount "type=bind,source=$scratch/clamd-only,target=/etc/clamav,readonly" \
+    --mount "source=$name-clamd-only,target=/var/lib/clamav" \
+    -e CLAMAV_NO_FRESHCLAMD=true "$base"
+wait_for ping_tcp "$container" 3310
+"$engine" exec "$container" test ! -e /run/clamav/freshclam.conf
+stop_cleanly
+
+start freshclam-only --network none --cap-drop ALL --security-opt no-new-privileges \
+    --mount "type=bind,source=$scratch/freshclam-only,target=/etc/clamav,readonly" \
+    -e CLAMAV_NO_CLAMD=true "$preloaded"
+wait_for check_process "$container" freshclam
+wait_for update_failed "$container"
+"$engine" exec "$container" sh -ec '
+    test ! -e /run/clamav/clamd.conf
+    for status in /proc/[0-9]*/status; do
+        if grep -Eq "^Name:[[:space:]]+freshclam$" "$status"; then
+            tr "\000" "\n" < "${status%/status}/cmdline" | grep -qx -- "--checks=12"
+            exit
+        fi
+    done
+    exit 1
+'
+stop_cleanly freshclam
 
 echo 'Checking milter defaults and preservation of explicit endpoints'
 "$engine" run --rm --network none --entrypoint cat "$preloaded" /etc/clamav/clamd.conf |
@@ -239,9 +287,9 @@ done
 
 echo 'Checking a migrated volume and a pre-provisioned bind mount'
 # Migrate an existing root-owned volume using the same command documented in the READMEs.
-for owner in 0:0 1000:1000; do
+for migration_owner in 0:0 1000:1000; do
     "$engine" run --rm --user 0:0 --entrypoint chown \
-        --mount "source=$name-db,target=/var/lib/clamav" "$base" -R "$owner" /var/lib/clamav
+        --mount "source=$name-db,target=/var/lib/clamav" "$base" -R "$migration_owner" /var/lib/clamav
 done
 start migrated --network none --mount "source=$name-db,target=/var/lib/clamav" \
     -e CLAMAV_NO_FRESHCLAMD=true "$base"

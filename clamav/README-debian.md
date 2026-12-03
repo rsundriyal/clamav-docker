@@ -397,6 +397,12 @@ be replaced.
     --mount type=bind,source=/full/path/to/clamav/,target=/etc/clamav
 ```
 
+An unprivileged ClamD-only container with a usable database can mount only
+`clamd.conf` under `/etc/clamav`. A FreshClam-only container needs only
+`freshclam.conf`. If a directory mount hides the bundled CVD verification
+certificates, the entrypoint uses a copy from the image. Set
+`CVD_CERTS_DIR` to use a different certificate directory.
+
 In unprivileged images, the milter uses the endpoints set by `ClamdSocket` in
 `clamav-milter.conf`. When that setting is absent, the entrypoint derives an
 endpoint from the runtime ClamD configuration.
