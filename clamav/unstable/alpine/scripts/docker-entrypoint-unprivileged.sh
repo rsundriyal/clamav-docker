@@ -87,7 +87,7 @@ prepare_clamd_config() {
 }
 
 prepare_freshclam_config() {
-    write_config FRESHCLAM_CONF_ /etc/clamav/freshclam.conf "$1" NotifyClamd "${2:-}"
+    write_config FRESHCLAM_CONF_ /etc/clamav/freshclam.conf "$@"
 }
 
 if [ "$#" -gt 0 ] && [ "${1#-}" != "$1" ]; then
@@ -142,7 +142,7 @@ if [ -n "$database_conf" ]; then
     if [ "$probe_status" -gt 1 ]; then
         echo "Downloading the initial ClamAV database"
         initial_conf="$runtime_dir/freshclam-initial.conf"
-        prepare_freshclam_config "$initial_conf"
+        prepare_freshclam_config "$initial_conf" NotifyClamd
         run_startup freshclam --foreground --stdout --config-file="$initial_conf"
         rm -f "$initial_conf"
     fi
@@ -167,7 +167,7 @@ fi
 
 if [ "$no_freshclamd" != true ]; then
     if [ "$no_clamd" != true ]; then
-        prepare_freshclam_config "$freshclam_conf" "$clamd_conf"
+        prepare_freshclam_config "$freshclam_conf" NotifyClamd "$clamd_conf"
     fi
     echo "Starting FreshClam"
     checks=${FRESHCLAM_CHECKS:-$(config_value Checks "$freshclam_conf")}

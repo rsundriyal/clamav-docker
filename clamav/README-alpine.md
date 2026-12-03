@@ -406,10 +406,14 @@ an update outage and let FreshClam retry in the background.
 
 Use `CLAMD_CONF_*` and `FRESHCLAM_CONF_*` to set configuration options.
 Rootful images apply the overrides under `/etc/clamav`. Non-root images
-write runtime copies under `/run/clamav` and configure FreshClam to notify
-ClamD using that same runtime config. Set `DatabaseDirectory` in both configs
-when relocating the databases. On non-root images, an empty override removes
-the setting. Set `CLAMD_CONF_LocalSocket=` for a TCP-only listener.
+write runtime copies under `/run/clamav`. When both services run together,
+FreshClam uses the runtime ClamD config for reload notifications. In a
+FreshClam-only container, use `NotifyClamd` in `freshclam.conf` or
+`FRESHCLAM_CONF_NotifyClamd` to point to a readable ClamD config that describes
+the scanner's shared socket or reachable TCP endpoint.
+Set `DatabaseDirectory` in both configs when relocating the databases. On
+non-root images, an empty override removes the setting. Set
+`CLAMD_CONF_LocalSocket=` for a TCP-only listener.
 
 #### Usage Example
 

@@ -16,13 +16,14 @@ name="clamav-runtime-$$"
 scratch=$(mktemp -d)
 containers=
 mirror=
+updater=
 volumes=
 network_created=false
 bind=
 host_owner="$(id -u):$(id -g)"
 
 cleanup() {
-    for container in $containers $mirror; do
+    for container in $containers $mirror $updater; do
         "$engine" logs "$container" > "$scratch/$container.log" 2>&1 || :
         if [ "$1" -ne 0 ]; then cat "$scratch/$container.log" >&2; fi
         "$engine" rm -f "$container" >/dev/null 2>&1 || :
@@ -108,6 +109,10 @@ notified() {
     "$engine" logs "$1" 2>&1 | grep -qi 'successfully notified'
 }
 
+reloaded() {
+    "$engine" logs "$1" 2>&1 | grep -qi 'database correctly reloaded'
+}
+
 update_failed() {
     "$engine" logs "$1" 2>&1 | grep -qi 'update failed'
 }
@@ -161,6 +166,7 @@ DatabaseOwner clamav
 Checks 12
 PrivateMirror http://127.0.0.1:1
 MaxAttempts 1
+NotifyClamd /etc/clamav/mounted-scanner.conf
 CONF
 chmod 755 "$scratch/clamd-only" "$scratch/freshclam-only"
 chmod 644 "$scratch/clamd-only/clamd.conf" "$scratch/freshclam-only/freshclam.conf"
@@ -188,6 +194,7 @@ wait_for check_process "$container" freshclam
 wait_for update_failed "$container"
 "$engine" exec "$container" sh -ec '
     test ! -e /run/clamav/clamd.conf
+    grep -qx "NotifyClamd /etc/clamav/mounted-scanner.conf" /run/clamav/freshclam.conf
     for status in /proc/[0-9]*/status; do
         if grep -Eq "^Name:[[:space:]]+freshclam$" "$status"; then
             tr "\000" "\n" < "${status%/status}/cmdline" | grep -qx -- "--checks=12"
@@ -249,12 +256,17 @@ mirror=$("$engine" run -d --name "$name-mirror" --network "$name" \
 mirror_url="http://$name-mirror:8080"
 start bootstrap --network "$name" --cap-drop ALL --security-opt no-new-privileges \
     --mount "source=$name-db,target=/var/lib/clamav" \
+    -e FRESHCLAM_CONF_NotifyClamd=/missing-bootstrap-scanner.conf \
     -e "FRESHCLAM_CONF_PrivateMirror=$mirror_url" -e CLAMAV_NO_FRESHCLAMD=true "$base"
 wait_for ping_tcp "$container" 3310
 "$engine" exec "$container" sh -ec '
     test -s /var/lib/clamav/daily.cvd || test -s /var/lib/clamav/daily.cld
     test -w /var/lib/clamav
 '
+if "$engine" logs "$container" 2>&1 | grep -q 'missing-bootstrap-scanner.conf'; then
+    echo 'FreshClam attempted to notify ClamD during bootstrap' >&2
+    exit 1
+fi
 stop_cleanly
 
 start empty --network none -e FRESHCLAM_CONF_PrivateMirror=http://127.0.0.1:1 \
@@ -284,6 +296,27 @@ for transport in unix tcp; do
     if [ -n "$socket" ]; then "$engine" exec "$container" test -S "$socket"; fi
     stop_cleanly
 done
+
+echo 'Checking reload from a standalone FreshClam container'
+start external-scanner --network "$name" --cap-drop ALL --security-opt no-new-privileges \
+    --mount "source=$name-clamd-only,target=/var/lib/clamav" \
+    -e CLAMAV_NO_FRESHCLAMD=true -e CLAMD_CONF_SelfCheck=0 "$base"
+wait_for ping_tcp "$container" 3310
+printf 'TCPAddr %s\nTCPSocket 3310\n' "$container" > "$scratch/freshclam-only/external-scanner.conf"
+chmod 644 "$scratch/freshclam-only/external-scanner.conf"
+updater="$name-standalone-updater"
+"$engine" run -d --name "$updater" --network "$name" --cap-drop ALL --security-opt no-new-privileges \
+    --mount "source=$name-clamd-only,target=/var/lib/clamav" \
+    --mount "type=bind,source=$scratch/freshclam-only,target=/etc/clamav,readonly" \
+    -e CLAMAV_NO_CLAMD=true -e "FRESHCLAM_CONF_PrivateMirror=$mirror_url" \
+    -e FRESHCLAM_CONF_NotifyClamd=/etc/clamav/external-scanner.conf "$base" >/dev/null
+wait_for notified "$updater"
+wait_for reloaded "$container"
+"$engine" stop -t 15 "$updater" >/dev/null
+[ "$("$engine" inspect --format '{{.State.ExitCode}}' "$updater")" -eq 0 ]
+"$engine" rm "$updater" >/dev/null
+updater=
+stop_cleanly
 
 echo 'Checking a migrated volume and a pre-provisioned bind mount'
 # Migrate an existing root-owned volume using the same command documented in the READMEs.
