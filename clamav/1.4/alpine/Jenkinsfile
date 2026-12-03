@@ -81,99 +81,94 @@ node('docker') {
                     """
                 }
                 //
-                // Build the following images:
-                //  - X.Y.Z-R,  X.Y.Z-R_base
-                //  - X.Y.Z,    X.Y.Z_base
-                //  - X.Y,      X.Y_base
-                //
-                // And maybe also:
-                //  - latest,   latest_base
-                //  - stable,   stable_base
-                //
+                // Keep moving aliases on the legacy runtime while publishing opt-in variants.
+                for (String tagSuffix in ['', '-unprivileged']) {
+                    def publishLegacy = tagSuffix == ''
+                    def runtimeTarget = publishLegacy ? 'runtime-rootful' : 'runtime-unprivileged'
+                    // Reuse the common layers refreshed by the rootful build in this job.
+                    def baseCacheOption = publishLegacy ? '--no-cache' : ''
 
-                // Build X.Y.Z-R_base image.
-
-                sh """
-                    docker buildx build --no-cache \
-                        --build-arg BASE_IMAGE=${FULL_BASE_IMAGE} \
-                        --sbom=true --provenance mode=max,builder-id=${BUILD_URL} \
-                        --annotation org.opencontainers.image.base.name=${FULL_BASE_IMAGE} \
-                        --annotation org.cisco.clamav.image.build-number=${BUILD_NUMBER} \
-                        --annotation org.opencontainers.image.url=${params.REPOSITORY} \
-                        --annotation org.opencontainers.image.source=${params.REPOSITORY} \
-                        --annotation org.opencontainers.image.version=${params.FULL_VERSION} \
-                        --annotation org.opencontainers.image.ref.name=${params.BRANCH} \
-                        --annotation org.opencontainers.image.created="\$(date -Iseconds)" \
-                        --tag ${params.DOCKER_REGISTRY}/${params.NAMESPACE}/${params.IMAGE_NAME}:${params.FULL_VERSION}_base \
-                        --tag ${params.DOCKER_REGISTRY}/${params.NAMESPACE}/${params.IMAGE_NAME}:${params.FEATURE_VERSION}_base \
-                        --tag ${params.ECR_PUBLIC_REPO}:${params.FULL_VERSION}_base \
-                        --tag ${params.ECR_PUBLIC_REPO}:${params.FULL_VERSION}_base-${params.BASE_IMAGE} \
-                        --tag ${params.ECR_PUBLIC_REPO}:${params.FEATURE_VERSION}_base \
-                        --tag ${params.ECR_PUBLIC_REPO}:${params.FEATURE_VERSION}_base-${params.BASE_IMAGE} \
-                        --rm --push .
-
-                """
-
-                if (params.IS_LATEST) {
-                    // Create & Publish 'stable_base' and 'latest_base' tags.
                     sh """
-                        docker buildx imagetools create ${params.DOCKER_REGISTRY}/${params.NAMESPACE}/${params.IMAGE_NAME}:${params.FULL_VERSION}_base \
-                            --tag ${params.DOCKER_REGISTRY}/${params.NAMESPACE}/${params.IMAGE_NAME}:stable_base \
-                            --tag ${params.DOCKER_REGISTRY}/${params.NAMESPACE}/${params.IMAGE_NAME}:latest_base
+                        docker buildx build ${baseCacheOption} \
+                            --target ${runtimeTarget} \
+                            --build-arg BASE_IMAGE=${FULL_BASE_IMAGE} \
+                            --sbom=true --provenance mode=max,builder-id=${BUILD_URL} \
+                            --annotation org.opencontainers.image.base.name=${FULL_BASE_IMAGE} \
+                            --annotation org.cisco.clamav.image.build-number=${BUILD_NUMBER} \
+                            --annotation org.opencontainers.image.url=${params.REPOSITORY} \
+                            --annotation org.opencontainers.image.source=${params.REPOSITORY} \
+                            --annotation org.opencontainers.image.version=${params.FULL_VERSION} \
+                            --annotation org.opencontainers.image.ref.name=${params.BRANCH} \
+                            --annotation org.opencontainers.image.created="\$(date -Iseconds)" \
+                            --tag ${params.DOCKER_REGISTRY}/${params.NAMESPACE}/${params.IMAGE_NAME}:${params.FULL_VERSION}${tagSuffix}_base \
+                            --tag ${params.DOCKER_REGISTRY}/${params.NAMESPACE}/${params.IMAGE_NAME}:${params.FEATURE_VERSION}${tagSuffix}_base \
+                            --tag ${params.ECR_PUBLIC_REPO}:${params.FULL_VERSION}${tagSuffix}_base \
+                            --tag ${params.ECR_PUBLIC_REPO}:${params.FULL_VERSION}${tagSuffix}_base-${params.BASE_IMAGE} \
+                            --tag ${params.ECR_PUBLIC_REPO}:${params.FEATURE_VERSION}${tagSuffix}_base \
+                            --tag ${params.ECR_PUBLIC_REPO}:${params.FEATURE_VERSION}${tagSuffix}_base-${params.BASE_IMAGE} \
+                            --rm --push .
 
-                        docker buildx imagetools create ${params.ECR_PUBLIC_REPO}:${params.FULL_VERSION}_base-${params.BASE_IMAGE} \
-                            --tag ${params.ECR_PUBLIC_REPO}:stable_base \
-                            --tag ${params.ECR_PUBLIC_REPO}:stable_base-${params.BASE_IMAGE} \
-                            --tag ${params.ECR_PUBLIC_REPO}:latest_base \
-                            --tag ${params.ECR_PUBLIC_REPO}:latest_base-${params.BASE_IMAGE}
                     """
-                }
 
-                // Sleep so that images are pushed and indexed properly
-                sh """
-                sleep 20
-                """
+                    if (publishLegacy && params.IS_LATEST) {
+                        // Create & Publish 'stable_base' and 'latest_base' tags.
+                        sh """
+                            docker buildx imagetools create ${params.DOCKER_REGISTRY}/${params.NAMESPACE}/${params.IMAGE_NAME}:${params.FULL_VERSION}_base \
+                                --tag ${params.DOCKER_REGISTRY}/${params.NAMESPACE}/${params.IMAGE_NAME}:stable_base \
+                                --tag ${params.DOCKER_REGISTRY}/${params.NAMESPACE}/${params.IMAGE_NAME}:latest_base
 
-                sh """
-                    docker buildx build --no-cache \
-                        --sbom=true --provenance mode=max,builder-id=${BUILD_URL} \
-                        --annotation org.opencontainers.image.base.name=${FULL_BASE_IMAGE} \
-                        --annotation org.cisco.clamav.image.build-number=${BUILD_NUMBER} \
-                        --annotation org.opencontainers.image.url=${params.REPOSITORY} \
-                        --annotation org.opencontainers.image.source=${params.REPOSITORY} \
-                        --annotation org.opencontainers.image.version=${params.FULL_VERSION} \
-                        --annotation org.opencontainers.image.ref.name=${params.BRANCH} \
-                        --annotation org.opencontainers.image.created="\$(date -Iseconds)" \
-                        --push \
-                        --build-arg BASE_IMAGE=${params.DOCKER_REGISTRY}/${params.NAMESPACE}/${params.IMAGE_NAME}:${params.FULL_VERSION}_base \
-                        --tag ${params.DOCKER_REGISTRY}/${params.NAMESPACE}/${params.IMAGE_NAME}:${params.FULL_VERSION} \
-                        --tag ${params.DOCKER_REGISTRY}/${params.NAMESPACE}/${params.IMAGE_NAME}:${params.FEATURE_VERSION} \
-                        --tag ${params.ECR_PUBLIC_REPO}:${params.FULL_VERSION} \
-                        --tag ${params.ECR_PUBLIC_REPO}:${params.FULL_VERSION}-${params.BASE_IMAGE} \
-                        --tag ${params.ECR_PUBLIC_REPO}:${params.FEATURE_VERSION} \
-                        --tag ${params.ECR_PUBLIC_REPO}:${params.FEATURE_VERSION}-${params.BASE_IMAGE} \
-                        -f Dockerfile.add-db .
-                """
+                            docker buildx imagetools create ${params.ECR_PUBLIC_REPO}:${params.FULL_VERSION}_base-${params.BASE_IMAGE} \
+                                --tag ${params.ECR_PUBLIC_REPO}:stable_base \
+                                --tag ${params.ECR_PUBLIC_REPO}:stable_base-${params.BASE_IMAGE} \
+                                --tag ${params.ECR_PUBLIC_REPO}:latest_base \
+                                --tag ${params.ECR_PUBLIC_REPO}:latest_base-${params.BASE_IMAGE}
+                        """
+                    }
 
-                // Publish X.Y.Z tag (without the _base suffix)
-
-                sh """
-                sleep 60
-                """
-
-                if (params.IS_LATEST) {
-                    // Create & Publish 'stable' and 'latest' tags.
+                    // Sleep so that images are pushed and indexed properly
                     sh """
-                        docker buildx imagetools create ${params.DOCKER_REGISTRY}/${params.NAMESPACE}/${params.IMAGE_NAME}:${params.FULL_VERSION} \
-                            --tag ${params.DOCKER_REGISTRY}/${params.NAMESPACE}/${params.IMAGE_NAME}:stable \
-                            --tag ${params.DOCKER_REGISTRY}/${params.NAMESPACE}/${params.IMAGE_NAME}:latest
-
-                        docker buildx imagetools create ${params.ECR_PUBLIC_REPO}:${params.FULL_VERSION}-${params.BASE_IMAGE} \
-                            --tag ${params.ECR_PUBLIC_REPO}:stable \
-                            --tag ${params.ECR_PUBLIC_REPO}:stable-${params.BASE_IMAGE} \
-                            --tag ${params.ECR_PUBLIC_REPO}:latest \
-                            --tag ${params.ECR_PUBLIC_REPO}:latest-${params.BASE_IMAGE}
+                    sleep 20
                     """
+
+                    sh """
+                        docker buildx build --no-cache \
+                            --sbom=true --provenance mode=max,builder-id=${BUILD_URL} \
+                            --annotation org.opencontainers.image.base.name=${FULL_BASE_IMAGE} \
+                            --annotation org.cisco.clamav.image.build-number=${BUILD_NUMBER} \
+                            --annotation org.opencontainers.image.url=${params.REPOSITORY} \
+                            --annotation org.opencontainers.image.source=${params.REPOSITORY} \
+                            --annotation org.opencontainers.image.version=${params.FULL_VERSION} \
+                            --annotation org.opencontainers.image.ref.name=${params.BRANCH} \
+                            --annotation org.opencontainers.image.created="\$(date -Iseconds)" \
+                            --push \
+                            --build-arg BASE_IMAGE=${params.DOCKER_REGISTRY}/${params.NAMESPACE}/${params.IMAGE_NAME}:${params.FULL_VERSION}${tagSuffix}_base \
+                            --tag ${params.DOCKER_REGISTRY}/${params.NAMESPACE}/${params.IMAGE_NAME}:${params.FULL_VERSION}${tagSuffix} \
+                            --tag ${params.DOCKER_REGISTRY}/${params.NAMESPACE}/${params.IMAGE_NAME}:${params.FEATURE_VERSION}${tagSuffix} \
+                            --tag ${params.ECR_PUBLIC_REPO}:${params.FULL_VERSION}${tagSuffix} \
+                            --tag ${params.ECR_PUBLIC_REPO}:${params.FULL_VERSION}${tagSuffix}-${params.BASE_IMAGE} \
+                            --tag ${params.ECR_PUBLIC_REPO}:${params.FEATURE_VERSION}${tagSuffix} \
+                            --tag ${params.ECR_PUBLIC_REPO}:${params.FEATURE_VERSION}${tagSuffix}-${params.BASE_IMAGE} \
+                            --build-arg REQUIRE_DATABASE=${!publishLegacy} \
+                            -f Dockerfile.add-db .
+                    """
+
+                    if (publishLegacy && params.IS_LATEST) {
+                        // Allow the preloaded images to be indexed before creating the aliases.
+                        sh """
+                            sleep 60
+
+                            docker buildx imagetools create ${params.DOCKER_REGISTRY}/${params.NAMESPACE}/${params.IMAGE_NAME}:${params.FULL_VERSION} \
+                                --tag ${params.DOCKER_REGISTRY}/${params.NAMESPACE}/${params.IMAGE_NAME}:stable \
+                                --tag ${params.DOCKER_REGISTRY}/${params.NAMESPACE}/${params.IMAGE_NAME}:latest
+
+                            docker buildx imagetools create ${params.ECR_PUBLIC_REPO}:${params.FULL_VERSION}-${params.BASE_IMAGE} \
+                                --tag ${params.ECR_PUBLIC_REPO}:stable \
+                                --tag ${params.ECR_PUBLIC_REPO}:stable-${params.BASE_IMAGE} \
+                                --tag ${params.ECR_PUBLIC_REPO}:latest \
+                                --tag ${params.ECR_PUBLIC_REPO}:latest-${params.BASE_IMAGE}
+                        """
+                    }
+
                 }
 
                 // log-out (again)

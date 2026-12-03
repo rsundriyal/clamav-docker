@@ -80,6 +80,7 @@ node('docker') {
                 // Build 'unstable' and 'unstable_base' images.
                 sh """
                     docker buildx build --no-cache \
+                        --target runtime-unprivileged \
                         --build-arg BASE_IMAGE=${FULL_BASE_IMAGE} \
                         --sbom=true --provenance mode=max,builder-id=${BUILD_URL} \
                         --annotation org.opencontainers.image.base.name=${FULL_BASE_IMAGE} \
@@ -114,6 +115,7 @@ node('docker') {
                         --build-arg BASE_IMAGE=${params.DOCKER_REGISTRY}/${params.NAMESPACE}/${params.IMAGE_NAME}:unstable_base \
                         --tag ${params.DOCKER_REGISTRY}/${params.NAMESPACE}/${params.IMAGE_NAME}:unstable \
                         --tag ${params.ECR_PUBLIC_REPO}:unstable \
+                        --build-arg REQUIRE_DATABASE=true \
                         -f Dockerfile.add-db .
                 """
             }

@@ -107,7 +107,7 @@ RUN apk update && apk upgrade \
     && \
     ctest -V
 
-FROM index.docker.io/library/${BASE_IMAGE}
+FROM index.docker.io/library/${BASE_IMAGE} AS runtime-common
 
 LABEL maintainer="ClamAV bugs <clamav-bugs@external.cisco.com>"
 
@@ -115,10 +115,6 @@ EXPOSE 3310
 EXPOSE 7357
 
 ENV TZ=Etc/UTC
-
-# Default non-root user
-ARG NEW_UID=100
-ARG NEW_GID=101
 
 RUN apk update && apk upgrade \
     && \
@@ -136,33 +132,24 @@ RUN apk update && apk upgrade \
         pcre2 \
         zlib \
     && \
-    rm -rf /var/cache/apk/* && \
-    # Dynamically create system group and user using build arguments
-    addgroup -g "${NEW_GID}" -S "clamav" && \
-    adduser -D -G "clamav" -h "/var/lib/clamav" -s "/bin/false" -u "${NEW_UID}" -S "clamav" && \
-    # Ensure correct directory permissions before switching users
-    install -d -m 755 -g "clamav" -o "clamav" "/var/log/clamav" && \
-    chown -R clamav:clamav /var/lib/clamav
+    rm -rf /var/cache/apk/*
 
 COPY --from=builder "/clamav" "/"
 COPY --from=builder /opt/libxml2/lib/libxml2.so* /usr/lib/
 COPY "./scripts/clamdcheck.sh" "/usr/local/bin/"
 
-# Copy and replace the script system with only your unprivileged variant
+FROM runtime-common AS runtime-unprivileged
+
+RUN addgroup -g 1000 -S clamav && \
+    adduser -D -G clamav -h /var/lib/clamav -s /bin/false -u 1000 -S clamav && \
+    install -d -m 755 -g clamav -o clamav /var/lib/clamav /var/log/clamav && \
+    install -d -m 700 -g clamav -o clamav /run/clamav && \
+    sed -i 's|^LocalSocket .*|LocalSocket /run/clamav/clamd.sock|' /etc/clamav/clamd.conf && \
+    sed -i 's|^NotifyClamd .*|# &|' /etc/clamav/freshclam.conf && \
+    sed -i 's|^ClamdSocket .*|# &|' /etc/clamav/clamav-milter.conf
+
 COPY "./scripts/docker-entrypoint-unprivileged.sh" "/init-unprivileged"
 
-# Configuration files should not be writable by the service account
-RUN chown -R root:root /etc/clamav && \
-    find /etc/clamav -type d -exec chmod 755 {} + && \
-    find /etc/clamav -type f -exec chmod 644 {} +
-
-# Data and logs remain writable by clamav
-RUN chown -R clamav:clamav \
-        /var/lib/clamav \
-        /var/log/clamav
-
-# Switch execution context strictly to the unprivileged account
-USER clamav
-
-HEALTHCHECK --start-period=6m CMD clamdcheck.sh
-ENTRYPOINT [ "/init-unprivileged" ]
+USER 1000:1000
+HEALTHCHECK --start-period=6m CMD [ "${CLAMAV_NO_CLAMD:-false}" = true ] || clamdscan --config-file=/run/clamav/clamd.conf --ping=1
+ENTRYPOINT [ "/sbin/tini", "--", "/init-unprivileged" ]

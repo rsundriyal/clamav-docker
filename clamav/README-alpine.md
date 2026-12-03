@@ -51,82 +51,74 @@ The `<version>` may be one of three things:
    > *Note*: Once a newer patch version exists, the tag for the previous patch
    > version will no longer be updated for security issues in the base image.
 
+3. A **patch version plus build revision** in the form `X.Y.Z-R`.
 
-You can use the `unstable` version (i.e.
-`clamav/clamav:unstable` or
+   For example `0.105.1-3` represents the third revision of the 0.105.1 image.
+
+   New revisions are created to fix problems with Docker-specific features, and
+   to patch security issues found in the base image.
+
+   Once built, an image tag with a `-R` suffix will never be updated.
+
+   > *Important*: You should never select a tag with a `-R` suffix for use in
+   > production, but it may be useful for historical reference.
+
+You can use the `unstable` version (i.e. `clamav/clamav:unstable` or
 `clamav/clamav:unstable_base`) to try the latest from our development branch.
 
-## Security model (IMPORTANT)
+## Unprivileged images
 
-This image runs as a **non-root `clamav` user by default**.
+ClamAV 1.4 and 1.5 retain rootful startup under their existing image tags,
+including `stable` and `latest` while those aliases point to 1.4 or 1.5.
+Use `clamav/clamav:1.5-unprivileged` or
+`clamav/clamav:1.5-unprivileged_base` to opt in. These variants
+are also available for the 1.4 feature version and corresponding patch
+versions, such as `1.4.7-unprivileged` and `1.5.5-unprivileged`.
+Add `_base` after `-unprivileged` when providing your own signature database
+volume. Debian aliases and ECR mirrors follow the same suffix convention.
+Existing deployments using `--user clamav --entrypoint /init-unprivileged`
+can continue to use that override on the legacy 1.4 and 1.5 tags.
 
-### UID/GID defaults
+The `unstable` and `unstable_base` images run as non-root by default. For the
+future ClamAV 1.6 release, normal 1.6 tags will be non-root by default, and
+`stable`, `latest`, and their `_base` aliases will move with that release.
 
-Build-time defaults:
+Both Alpine and Debian unprivileged images use numeric UID:GID
+**`1000:1000`**. This is the user inside the container. Docker Engine rootless
+mode is configured separately. The fixed identity supports least-privilege
+deployments, for example with Kubernetes `runAsNonRoot: true`,
+`allowPrivilegeEscalation: false`, and all capabilities dropped.
 
-ARG NEW_UID=1000
-ARG NEW_GID=1000
+### Persisting state with a non-root image
 
-These are only used to create the user inside the image.
+Use a new named volume for the signature databases. The container needs
+write access to `/var/lib/clamav`, `/var/log/clamav`, and its private runtime
+directory `/run/clamav` (mode `0700`). Only the database directory typically
+needs to be persisted.
 
-### Key principle
+```sh
+docker volume create clamav-db
+docker run --rm --name clamav \
+  --mount source=clamav-db,target=/var/lib/clamav \
+  clamav/clamav:1.5-unprivileged
+```
 
-- UID/GID is NOT required for normal usage
-- Only relevant for bind mounts or enterprise filesystem constraints
+For a database bind mount, create a dedicated directory writable by
+`1000:1000` before starting the container. For an existing root-owned volume,
+stop the old container, back up the data, and migrate ownership once.
+For example, with a Docker-managed database volume named `clamav-db`:
 
----
+```sh
+docker run --rm --user 0:0 --entrypoint chown \
+  --mount source=clamav-db,target=/var/lib/clamav \
+  clamav/clamav:1.5-unprivileged -R 1000:1000 /var/lib/clamav
+```
 
-## Recommended usage (BEST PRACTICE)
-
-### Use Docker volumes (recommended)
-
-docker volume create clam_db
-
-docker run -it --rm \
-  --mount source=clam_db,target=/var/lib/clamav \
-  clamav/clamav-debian:unstable_base
-
-Why:
-- No permission issues
-- No host UID/GID dependency
-- Fully Docker-managed lifecycle
-
----
-
-## Bind mounts (advanced users)
-
-docker run -it --rm \
-  --mount type=bind,source=/path/to/databases,target=/var/lib/clamav \
-  clamav/clamav-debian:unstable_base
-
-Important:
-- Container runs as non-root user `clamav`
-- Host permissions must allow write access OR use volumes
-- No automatic unsafe chmod/chown on host paths
-
----
-
-## UID/GID build option (advanced)
-
---build-arg NEW_UID=200
---build-arg NEW_GID=200
-
-Use only for:
-- Kubernetes securityContext alignment
-- enterprise shared storage
-- NFS environments
-
-Not required for normal Docker usage. If user wants to use their own UID/GIDs they 
-build the clamav docker images on their own with required UID/GIDs
-
----
-
-## Key security principles
-
-- Always prefer non-root execution
-- Prefer Docker volumes over bind mounts
-- Do not rely on host UID/GID matching
-- Treat /var/lib/clamav as persistent state boundary
+Use the equivalent host ownership change on a dedicated bind-mount directory.
+The unprivileged entrypoint leaves mount ownership untouched during startup.
+If you mount config files, keep them readable by the container user.
+For volume drivers or shared storage that restrict ownership changes, have the
+storage administrator provision access for UID:GID `1000:1000`.
 
 ## Building the ClamAV image
 
@@ -142,14 +134,18 @@ ClamAV version from
 Then you can build your image. E.g.:
 ```bash
 git clone https://github.com/Cisco-Talos/clamav-docker.git
-git clone --depth 1 https://github.com/Cisco-Talos/clamav.git --branch rel/1.2
+git clone --depth 1 https://github.com/Cisco-Talos/clamav.git --branch rel/1.5
 
-cp -r clamav-docker/clamav/1.2/alpine/Dockerfile clamav/.
-cp -r clamav-docker/clamav/1.2/alpine/scripts clamav/.
+cp -r clamav-docker/clamav/1.5/alpine/Dockerfile clamav/.
+cp -r clamav-docker/clamav/1.5/alpine/scripts clamav/.
 cd clamav
 
 docker build --tag "clamav:TICKET-123" .
 ```
+
+For a local 1.4 or 1.5 build, the default final target provides legacy
+rootful startup. Use `docker build --target runtime-unprivileged ...` to
+build the non-root image. The unstable Dockerfile defaults to that target.
 
 ## Running ClamD
 
@@ -257,14 +253,12 @@ To do so, you have two options:
        clamav/clamav:unstable_base
    ```
 
-   > _Disclaimer_: Official clamav docker image work only for default UID/GIDs, 
-   > make sure the permission for database volume is set as per default UID/GIDs.
-   > Official image only provides unprivileged entrypoint scripts and will not
-   > change/set permissions on runtime.
+   > Legacy rootful images change ownership to their internal `clamav` user
+   > during startup, including on a bind mount. For non-root images, follow
+   > the [volume provisioning and migration instructions](#persisting-state-with-a-non-root-image).
 
 If you're thinking about running multiple containers that share a single
 database volume, [here are some notes on how this might work](#multiple-containers-sharing-the-same-mounted-databases).
-
 
 ## Running Clam(D)Scan
 
@@ -289,9 +283,6 @@ container as `/scandir` and thus invoking `clamscan` would thus be done on
 Note that while technically possible to run either scanners via `docker exec`
 this is not described as it is unlikely the container has access to the files
 to be scanned.
-
-   > _Disclaimer_: Make sure bind mounts have correct permissions set as per default UID/GID
-   > used by ClamAV docker images   
 
 ### ClamScan
 
@@ -350,7 +341,7 @@ For example:
 ```bash
 docker run -it --rm \
     --mount type=bind,source=/path/to/scan,target=/scandir \
-    --mount type=bind,source=/var/lib/docker/data/clamav/sockets/,target=/run/clamav/
+    --mount type=bind,source=/var/lib/docker/data/clamav/sockets/,target=/tmp
     clamav/clamav:unstable
 ```
 
@@ -393,37 +384,38 @@ can be added for this purpose. The example uses the entire configuration
 directory, but this can be supplied multiple times if individual files deem to
 be replaced.
 ```bash
-    --mount type=bind,source=/full/path/to/clamav/,target/etc/clamav
+    --mount type=bind,source=/full/path/to/clamav/,target=/etc/clamav
 ```
 
-> _Note_: Even when disabling the `freshclam` daemon, `freshclam` will always
-run at least once during container startup if there is no virus database.
-While not recommended, the virus database location itself `/var/lib/clamav/`
-could be a persistent Docker volume. This however is slightly more advanced
-and out of scope of this document.
+In unprivileged images, the milter uses the endpoints set by `ClamdSocket` in
+`clamav-milter.conf`. When that setting is absent, the entrypoint derives an
+endpoint from the runtime ClamD configuration.
+
+When starting ClamD without a usable signature database, the entrypoint
+needs a successful initial download even if the FreshClam daemon is
+disabled. With a usable database, unprivileged images start ClamD during
+an update outage and let FreshClam retry in the background.
 
 ### Automatically apply environment variables to configurations
 
-You can configure both ClamAV and FreshClam dynamically by passing environment variables with specific prefixes when running the container. These variables will be automatically applied to the corresponding configuration files (`/etc/clamav/clamd.conf` for ClamAV and `/etc/clamav/freshclam.conf` for FreshClam).
+Use `CLAMD_CONF_*` and `FRESHCLAM_CONF_*` to set configuration options.
+Rootful images apply the overrides under `/etc/clamav`. Non-root images
+write runtime copies under `/run/clamav` and configure FreshClam to notify
+ClamD using that same runtime config. Set `DatabaseDirectory` in both configs
+when relocating the databases. On non-root images, an empty override removes
+the setting. Set `CLAMD_CONF_LocalSocket=` for a TCP-only listener.
 
 #### Usage Example
 
 To update ClamAV and FreshClam configurations using environment variables, run the container with the `-e` flag:
 
 ```bash
-docker run --rm -e CLAMD_CONF_LogTime=no -e CLAMD_CONF_MaxThreads=5 -e FRESHCLAM_CONF_Checks=24 your-clamav-image
+docker run --rm -e CLAMD_CONF_LogTime=no -e CLAMD_CONF_MaxThreads=5 \
+  -e FRESHCLAM_CHECKS=24 clamav/clamav:1.5-unprivileged
 ```
 
-This will result in:
-- `/etc/clamav/clamd.conf`:
-```
-LogTime no
-MaxThreads 5
-```
-- `/etc/clamav/freshclam.conf`:
-```
-Checks 24
-```
+ClamD uses the settings in `/run/clamav/clamd.conf`. FreshClam checks for
+updates 24 times per day.
 
 How It Works
 
@@ -454,6 +446,11 @@ docker exec --interactive --tty "clamav_container_01" /bin/sh
 
 ### Unix sockets
 
+Non-root images use `/run/clamav/clamd.sock` in the private runtime
+directory. Use TCP or explicitly set `CLAMD_CONF_LocalSocket` to a socket
+file in an appropriately provisioned shared directory. The following
+legacy rootful example uses the default socket under `/tmp`.
+
 The default socket for `clamd` is located inside the container as
 `/tmp/clamd.sock` and can be connected to when exposed via a Docker
 volume mount. To ensure, that `clamd` within the container can freely create
@@ -464,7 +461,7 @@ clamav inside the container has permission to access it.
 Caution is required when managing permissions, as incorrect permission could
 open clamd for anyone on the host system.
 ```bash
-    --mount type=bind,source=/var/lib/docker/data/clamav/sockets/,target=/tmp
+    --mount type=bind,source=/var/lib/docker/data/clamav/sockets/,target=/run/clamav/
 ```
 
 > _Note_: If you override the `LocalSocket` option with a custom `clamd.conf`

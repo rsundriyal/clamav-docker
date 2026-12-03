@@ -95,7 +95,7 @@ RUN apt update && apt install -y \
     PYTEST_ADDOPTS="-k 'not quarantine_directory_replacement'" \
         ctest -V --timeout 3000
 
-FROM index.docker.io/library/${BASE_IMAGE}
+FROM index.docker.io/library/${BASE_IMAGE} AS runtime-common
 
 LABEL maintainer="ClamAV bugs <clamav-bugs@external.cisco.com>"
 
@@ -104,10 +104,6 @@ EXPOSE 7357
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV TZ=Etc/UTC
-
-# Default non-root user
-ARG NEW_UID=1000
-ARG NEW_GID=1000
 
 RUN apt-get update && apt-get install -y \
         libbz2-1.0 \
@@ -125,43 +121,36 @@ RUN apt-get update && apt-get install -y \
     apt-get clean && rm -rf /var/lib/apt/lists/* && \
     rm -rf /var/cache/apt/archives
 
-# Dynamically create system group and user using build arguments
-RUN addgroup \
-        --gid "${NEW_GID}" \
-        --system \
-        clamav && \
-    adduser \
-        --uid "${NEW_UID}" \
-        --system \
-        --ingroup clamav \
-        --home /var/lib/clamav \
-        --shell /usr/sbin/nologin \
-        clamav && \
-    install -d \
-        -m 755 \
-        -o clamav \
-        -g clamav \
-        /var/lib/clamav \
-        /var/log/clamav
-
 COPY --from=builder "/clamav" "/"
 COPY "./scripts/clamdcheck.sh" "/usr/local/bin/"
 
-# Copy and replace the script system with only your unprivileged variant
+FROM runtime-common AS runtime-unprivileged
+
+RUN apt-get update && apt-get install -y --no-install-recommends tini && \
+    apt-get clean && rm -rf /var/lib/apt/lists/* && \
+    groupadd -g 1000 clamav && \
+    useradd -M -g clamav -s /bin/false --home-dir /var/lib/clamav -u 1000 -c "Clam Antivirus" clamav && \
+    install -d -m 755 -g clamav -o clamav /var/lib/clamav /var/log/clamav && \
+    install -d -m 700 -g clamav -o clamav /run/clamav && \
+    sed -i 's|^LocalSocket .*|LocalSocket /run/clamav/clamd.sock|' /etc/clamav/clamd.conf && \
+    sed -i 's|^NotifyClamd .*|# &|' /etc/clamav/freshclam.conf && \
+    sed -i 's|^ClamdSocket .*|# &|' /etc/clamav/clamav-milter.conf
+
 COPY "./scripts/docker-entrypoint-unprivileged.sh" "/init-unprivileged"
 
-# Configuration files should not be writable by the service account
-RUN chown -R root:root /etc/clamav && \
-    find /etc/clamav -type d -exec chmod 755 {} + && \
-    find /etc/clamav -type f -exec chmod 644 {} +
+USER 1000:1000
+HEALTHCHECK --start-period=6m CMD [ "${CLAMAV_NO_CLAMD:-false}" = true ] || clamdscan --config-file=/run/clamav/clamd.conf --ping=1
+ENTRYPOINT [ "/usr/bin/tini", "--", "/init-unprivileged" ]
 
-# Data and logs remain writable by clamav
-RUN chown -R clamav:clamav \
-        /var/lib/clamav \
-        /var/log/clamav
+FROM runtime-common AS runtime-rootful
 
-# Switch execution context strictly to the unprivileged account
-USER clamav
+RUN groupadd -g 1000 "clamav" && \
+    useradd -m -g clamav -s /bin/false --home-dir /var/lib/clamav -u 1000 -c "Clam Antivirus" clamav && \
+    install -d -m 755 -g "clamav" -o "clamav" "/var/log/clamav" && \
+    chown -R clamav:clamav /var/lib/clamav
+
+COPY "./scripts/docker-entrypoint.sh" "/init"
+COPY "./scripts/docker-entrypoint-legacy-unprivileged.sh" "/init-unprivileged"
 
 HEALTHCHECK --start-period=6m CMD clamdcheck.sh
-ENTRYPOINT [ "/init-unprivileged" ]
+ENTRYPOINT [ "/init" ]
