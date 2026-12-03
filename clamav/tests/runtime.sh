@@ -7,6 +7,8 @@ if [ "$#" -ne 2 ] && [ "$#" -ne 4 ]; then
     exit 2
 fi
 
+sh "$(dirname "$0")/readme-examples.sh"
+
 engine=${CONTAINER_ENGINE:-docker}
 base=$1
 preloaded=$2
