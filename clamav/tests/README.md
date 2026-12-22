@@ -14,7 +14,7 @@ user identity. In the Debian development job this validates the images that
 will own `unstable` and `unstable_base` on Docker Hub and public ECR. The Alpine
 development job promotes only `unstable-alpine` and `unstable_base-alpine`.
 
-The runtime suite runs on both development image pairs and the maintained
+The runtime suite runs on both 1.6 release pairs, both development image pairs and the maintained
 Debian preview pairs. It covers final user identity, database bootstrap and
 cached startup, scanning, volume ownership and migration, config overrides,
 FreshClam notifications, restricted-container operation and custom-command
@@ -23,7 +23,13 @@ Maintain candidate tags under the release repositories' retention policy.
 
 Run the same runtime checks manually on a Linux container host with the
 candidate images pulled locally. For 1.4 and 1.5, pass the preview pair
-followed by the rootful pair. For unstable, pass only the unprivileged pair.
+followed by the rootful pair. For 1.6 and unstable, pass only the
+unprivileged pair.
+
+The 1.6 Jenkins jobs use the `rel/1.6` source branch by default. Stage the
+release with separate Docker Hub and ECR destinations and the Debian
+`IS_LATEST` flag disabled. Once the release is approved, the Debian job
+publishes the moving aliases with `IS_LATEST` enabled.
 
 ```sh
 clamav/tests/runtime.sh \

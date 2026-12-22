@@ -1,0 +1,120 @@
+properties([
+    parameters([
+        string(name: 'DOCKER_REGISTRY', defaultValue: "docker.io",                                  description: 'The Docker registry to use'),
+        string(name: 'REGISTRY_CREDS',  defaultValue: "dockerhub",                                  description: 'The Jenkins credentials ID for the given registry'),
+        string(name: 'WEBEX_SPACE_ID',  defaultValue: "b204c1a0-6862-11e8-9dbc-93ef3cfef186",       description: 'ID of Webex space to push pass/fail notifications'),
+        string(name: 'NAMESPACE',       defaultValue: "clamav",                                     description: 'The docker namespace to use'),
+        string(name: 'IMAGE_NAME',      defaultValue: 'clamav',                                     description: 'The Docker image name to use'),
+        string(name: 'REPOSITORY',      defaultValue: "https://github.com/Cisco-Talos/clamav.git",  description: 'The repository from which to build'),
+        string(name: 'BRANCH', defaultValue: 'rel/1.6', description: 'ClamAV release branch or tag'),
+        string(name: 'FULL_VERSION', defaultValue: '1.6.0', description: 'Version for the patch release tag'),
+        string(name: 'ECR_PUBLIC_REPO', defaultValue: 'public.ecr.aws/cisco/clamav/clamav',      description: 'ClamAV AWS Public ECR repo'),
+        string(name: 'AWS_CREDENTIALS_ID', defaultValue: 'pinkhat-clamav-aws-creds', description: 'Vault path for AWS creds'),
+        string(name: 'BASE_IMAGE', defaultValue: 'alpine', description: 'Alpine base image'),
+        string(name: 'BASE_IMAGE_VERSION', defaultValue: 'latest', description: 'Version for Alpine base image')
+    ]),
+    disableConcurrentBuilds(),
+    buildDiscarder(logRotator(
+        artifactDaysToKeepStr: '10',
+        artifactNumToKeepStr: '10',
+        daysToKeepStr: '30',
+        numToKeepStr: '20'))
+])
+
+node('docker') {
+    cleanWs()
+
+    def FULL_BASE_IMAGE = "${params.BASE_IMAGE}:${params.BASE_IMAGE_VERSION}"
+
+    try {
+        // Checkout the ClamAV source code
+        checkout([
+            $class: 'GitSCM', branches: [[name: "${params.BRANCH}"]],
+            doGenerateSubmoduleConfigurations: false,
+            extensions: [
+                [$class: 'RelativeTargetDirectory', relativeTargetDir: '.'],
+                [$class: 'CloneOption', depth: 1, noTags: false, reference: '', shallow: true]
+            ],
+            submoduleCfg: [], userRemoteConfigs: [[url: "${params.REPOSITORY}"]]
+        ])
+
+        // Remove the Dockerfile and scripts from the clamav repo, if any.
+        sh """
+        rm -rf ./Dockerfile ./dockerfiles
+        """
+
+        // Checkout the current repo
+        dir(path: 'clamav-docker') {
+            checkout scm
+        }
+
+        // Use the Dockerfile and scripts from this repo.
+        sh """
+        cp -r clamav-docker/clamav/1.6/alpine/Dockerfile* clamav-docker/clamav/1.6/alpine/scripts .
+        """
+
+        stage('Build Image') {
+            withVault([vaultSecrets: [[ path: "clamavbuild-kv/${params.REGISTRY_CREDS}", engineVersion: 1, secretValues:
+                        [[envVar: 'DOCKER_USER', vaultKey: 'username'],[envVar: 'DOCKER_PASSWD', vaultKey: 'password']]]]]) {
+                // Make sure we have the latest base image.
+                sh """
+                docker pull ${FULL_BASE_IMAGE}
+                """
+
+                // Login to docker hub
+                sh """
+                echo "\${_passwd:-\${DOCKER_PASSWD}}" | \
+                    docker login --password-stdin --username "${DOCKER_USER}" "${params.DOCKER_REGISTRY}"
+                """
+
+                // ClamAV AWS ECR login
+                withVault([vaultSecrets: [[ path: "clamavbuild-kv/${params.AWS_CREDENTIALS_ID}", engineVersion: 1, secretValues: [
+                    [envVar: 'AWS_ACCESS_KEY_ID', vaultKey: 'aws_access_key_id'],
+                    [envVar: 'AWS_SECRET_ACCESS_KEY', vaultKey: 'aws_secret_access_key']
+                ]]]]) {
+
+                    sh """
+                    aws ecr-public get-login-password --region us-east-1 | \
+                    docker login --username AWS --password-stdin public.ecr.aws
+                    """
+                }
+
+                // Promote release tags only after the candidate images pass validation.
+                withEnv([
+                    "CLAMAV_SOURCE_URL=${params.REPOSITORY}",
+                    "CLAMAV_SOURCE_REF=${params.BRANCH}",
+                    "CLAMAV_DEBIAN_ALIAS=",
+                    "CLAMAV_VERSION=${params.FULL_VERSION}",
+                    "CLAMAV_FEATURE=1.6",
+                    "CLAMAV_BASE_IMAGE=${FULL_BASE_IMAGE}",
+                    "CLAMAV_IMAGE_REPO=${params.DOCKER_REGISTRY}/${params.NAMESPACE}/${params.IMAGE_NAME}",
+                    "CLAMAV_LEGACY_REPO=",
+                    "CLAMAV_ECR_REPO=${params.ECR_PUBLIC_REPO}",
+                    "CLAMAV_MOVING_ALIASES=false"
+                ]) {
+                    sh '''
+                        sh clamav-docker/clamav/publish.sh alpine "$CLAMAV_VERSION" "$CLAMAV_FEATURE" \
+                            "$CLAMAV_BASE_IMAGE" "$CLAMAV_IMAGE_REPO" "$CLAMAV_LEGACY_REPO" \
+                            "$CLAMAV_ECR_REPO" "$CLAMAV_MOVING_ALIASES"
+                    '''
+                }
+            }
+        }
+
+    } catch(err) {
+        // log-out, if required
+        sh """
+        docker logout "${params.DOCKER_REGISTRY}" || true
+        """
+
+        currentBuild.result = "FAILED"
+        sparkSend(
+            message: "Docker build of ${params.FULL_VERSION} from ${params.REPOSITORY} branch ${params.BRANCH} for ${params.NAMESPACE}/clamav [FAILED](${BUILD_URL})",
+            spaceList: [[spaceName: "ClamAV Jenkins", spaceId: "${params.WEBEX_SPACE_ID}"]], credentialsId: 'clambuilder', messageType: 'markdown')
+        throw err
+    }
+
+    sparkSend(
+        message: "Docker build of ${params.FULL_VERSION} from ${params.REPOSITORY} branch ${params.BRANCH} for ${params.NAMESPACE}/clamav [PASSED](${BUILD_URL})",
+        spaceList: [[spaceName: "ClamAV Jenkins", spaceId: "${params.WEBEX_SPACE_ID}"]], credentialsId: 'clambuilder', messageType: 'markdown')
+}

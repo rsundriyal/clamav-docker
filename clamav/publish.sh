@@ -10,6 +10,11 @@ image_repo=$5
 legacy_repo=$6
 ecr_repo=$7
 moving_aliases=$8
+
+if [ "$feature" = 1.6 ] && ! printf '%s\n' "$version" | grep -Eq '^1\.6\.[0-9]+$'; then
+    echo "Expected a ClamAV 1.6 patch version, got '$version'" >&2
+    exit 2
+fi
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 native_platform=$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')
 export DOCKER_DEFAULT_PLATFORM="$native_platform"
@@ -86,25 +91,34 @@ promote() (
     "$script_dir/tests/registry.sh" "$platforms" "$source_repo@$source_digest" "$@"
 )
 
-if [ "$version" = unstable ]; then
+if [ "$version" = unstable ] || [ "$feature" = 1.6 ]; then
     build_pair unprivileged true
     validate_pair unprivileged 1000
     "$script_dir/tests/runtime.sh" "$image_repo@$(digest unprivileged-base)" \
         "$image_repo@$(digest unprivileged-preloaded)"
 
     for form in base preloaded; do
+        suffix=
+        if [ "$form" = base ]; then suffix=_base; fi
         image_digest=$(digest "unprivileged-$form")
-        tag=unstable
-        if [ "$form" = base ]; then tag=unstable_base; fi
-        if [ "$distro" = debian ]; then
-            promote "$image_digest" "$image_repo" "$image_repo:$tag" "$image_repo:$tag-debian" \
-                "$image_repo:$tag-$CLAMAV_DEBIAN_ALIAS"
-            promote "$image_digest" "$ecr_repo" "$ecr_repo:$tag" "$ecr_repo:$tag-debian" \
-                "$ecr_repo:$tag-$CLAMAV_DEBIAN_ALIAS"
-        else
-            promote "$image_digest" "$image_repo" "$image_repo:$tag-alpine"
-            promote "$image_digest" "$ecr_repo" "$ecr_repo:$tag-alpine"
-        fi
+        for repo in "$image_repo" "$ecr_repo"; do
+            release_tags="$version"
+            if [ "$feature" != "$version" ]; then release_tags="$release_tags $feature"; fi
+            if [ "$distro" = debian ] && [ "$feature" = 1.6 ] && [ "$moving_aliases" = true ]; then
+                release_tags="$release_tags stable latest"
+            fi
+
+            set --
+            for tag in $release_tags; do
+                if [ "$distro" = debian ]; then
+                    set -- "$@" "$repo:$tag$suffix" "$repo:$tag$suffix-debian" \
+                        "$repo:$tag$suffix-$CLAMAV_DEBIAN_ALIAS"
+                else
+                    set -- "$@" "$repo:$tag$suffix-alpine"
+                fi
+            done
+            promote "$image_digest" "$repo" "$@"
+        done
     done
     exit 0
 fi

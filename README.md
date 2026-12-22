@@ -11,6 +11,8 @@ repository. Its existing ClamAV 1.4 and 1.5 tags remain supported.
 | --- | --- | --- |
 | Debian development build, unprivileged | `clamav/clamav:unstable` | `clamav/clamav:unstable_base` |
 | Alpine development build, unprivileged | `clamav/clamav:unstable-alpine` | `clamav/clamav:unstable_base-alpine` |
+| Debian 1.6 release, unprivileged | `clamav/clamav:1.6` | `clamav/clamav:1.6_base` |
+| Alpine 1.6 release, unprivileged | `clamav/clamav:1.6-alpine` | `clamav/clamav:1.6_base-alpine` |
 | Debian 1.4 or 1.5 preview, unprivileged | `clamav/clamav:<version>-debian-unprivileged` | `clamav/clamav:<version>_base-debian-unprivileged` |
 | Debian 1.4 or 1.5, rootful | `clamav/clamav:<version>-debian` | `clamav/clamav:<version>_base-debian` |
 | Alpine 1.4 or 1.5, rootful | `clamav/clamav:<version>-alpine` | `clamav/clamav:<version>_base-alpine` |
@@ -19,7 +21,12 @@ Use either a feature version such as `1.5` or a published patch version such as
 `1.5.5`. Existing unqualified 1.4 and 1.5 tags on `clamav/clamav` still select
 rootful Alpine images. The matching public ECR tags use the repository
 `public.ecr.aws/cisco/clamav/clamav`. Debian development and preview images
-support Linux on `amd64`, `arm64` and `ppc64le`.
+support Linux on `amd64`, `arm64` and `ppc64le`. The Debian 1.6 release
+uses the same platform matrix.
+
+At 1.6 publication, Debian owns `stable`, `latest`, `stable_base` and
+`latest_base`. Patch tags follow the same grammar, such as
+`1.6.0`, `1.6.0_base`, `1.6.0-alpine` and `1.6.0_base-alpine`.
 
 For example, migrate an existing `clamav/clamav-debian:1.5` reference to
 `clamav/clamav:1.5-debian` to retain rootful startup. Use
