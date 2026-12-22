@@ -25,10 +25,10 @@ preview opts into non-root startup. For ClamAV 1.5, use
 The same suffixes apply to ClamAV 1.4 and published patch versions.
 Public ECR uses the same tags.
 
-The generic Debian development tags and explicit Alpine development tags
-run as non-root by default. The planned ClamAV 1.6 release will make
-non-root startup the default for normal tags and move the `stable` and
-`latest` aliases with that release.
+The explicit Alpine development tags start as non-root. At ClamAV 1.6
+publication, use `clamav/clamav:1.6-alpine` or
+`clamav/clamav:1.6_base-alpine` for unprivileged Alpine.
+The generic `1.6`, `stable` and `latest` tags select Debian.
 
 Both Alpine and Debian unprivileged images use numeric UID:GID
 **`1000:1000`**. This is the user inside the container. Docker Engine rootless
@@ -92,7 +92,7 @@ docker build --tag "clamav:TICKET-123" .
 
 For a local 1.4 or 1.5 build, the default final target provides legacy
 rootful startup. Use `docker build --target runtime-unprivileged ...` to
-build the non-root image. The unstable Dockerfile defaults to that target.
+build the non-root image. ClamAV 1.6 and unstable default to that target.
 
 ## Running ClamD
 
