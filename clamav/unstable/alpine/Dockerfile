@@ -155,5 +155,5 @@ RUN addgroup -g 1000 -S clamav && \
 COPY "./scripts/docker-entrypoint-unprivileged.sh" "/init-unprivileged"
 
 USER 1000:1000
-HEALTHCHECK --start-period=6m CMD [ "${CLAMAV_NO_CLAMD:-false}" = true ] || clamdscan --config-file=/run/clamav/clamd.conf --ping=1
+HEALTHCHECK --start-period=6m CMD [ -f /run/clamav/custom-command ] || [ "${CLAMAV_NO_CLAMD:-false}" = true ] || clamdscan --config-file=/run/clamav/clamd.conf --ping=1
 ENTRYPOINT [ "/sbin/tini", "--", "/init-unprivileged" ]

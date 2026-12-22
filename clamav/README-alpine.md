@@ -4,84 +4,31 @@ ClamAV can be run within a Docker container. This provides isolation from other
 processes by running it in a containerized environment. If new or unfamiliar
 with Docker, containers or cgroups see [docker.com](https://www.docker.com).
 
-## The official images on Docker Hub
+## Images and tags
 
-ClamAV image tags [on Docker Hub](https://hub.docker.com/r/clamav/clamav)
-follow this naming convention:
+[`clamav/clamav`](https://hub.docker.com/r/clamav/clamav/tags) is the
+canonical image repository. The [repository tag table](../README.md)
+lists the maintained and development variants.
 
-  - `clamav/clamav:<version>`: A release preloaded with signature databases.
-
-    Using this container will save the ClamAV project some bandwidth.
-    Use this if you will keep the image around so that you don't download the
-    entire database set every time you start a new container. Updating with
-    FreshClam from existing databases set does not use much data.
-
-  - `clamav/clamav:<version>_base`: A release with no signature databases.
-
-    Use this container **only** if you mount a volume in your container under
-    `/var/lib/clamav` to persist your signature database databases.
-    This method is the best option because it will reduce data costs for ClamAV
-    and for the Docker registry, but it does require advanced familiarity with
-    Linux and Docker.
-
-    > _Caution_: Using this image without mounting an existing database
-    directory will cause FreshClam to download the entire database set each
-    time you start a new container.
-
-The `<version>` may be one of three things:
-
-1. A **feature version** in the form `X.Y`.
-
-   For example: `0.105` points to the latest revision of the latest image for
-   the ClamAV 0.105 feature release.
-
-   Docker image tags for feature versions will be updated to the latest
-   revision of the latest patch version image.
-
-   > *Tip*: Selecting the ClamAV image tag by feature version is the best
-   > option for stability and security.
-
-2. A **patch version** in the form `X.Y.Z`.
-
-   For example: `0.105.1` represents the latest revision of the 0.105.1 image.
-
-   Docker image tags for the most recent patch version will be updated to the
-   latest image revision.
-
-   > *Note*: Once a newer patch version exists, the tag for the previous patch
-   > version will no longer be updated for security issues in the base image.
-
-3. A **patch version plus build revision** in the form `X.Y.Z-R`.
-
-   For example `0.105.1-3` represents the third revision of the 0.105.1 image.
-
-   New revisions are created to fix problems with Docker-specific features, and
-   to patch security issues found in the base image.
-
-   Once built, an image tag with a `-R` suffix will never be updated.
-
-   > *Important*: You should never select a tag with a `-R` suffix for use in
-   > production, but it may be useful for historical reference.
-
-You can use the `unstable` version (i.e. `clamav/clamav:unstable` or
-`clamav/clamav:unstable_base`) to try the latest from our development branch.
+Select Alpine explicitly with `clamav/clamav:<version>-alpine` or
+`clamav/clamav:<version>_base-alpine`. The existing unqualified 1.4
+and 1.5 tags also select rootful Alpine images. The unprivileged Alpine
+development images use `clamav/clamav:unstable-alpine` and
+`clamav/clamav:unstable_base-alpine`.
 
 ## Unprivileged images
 
-ClamAV 1.4 and 1.5 retain rootful startup under their existing image tags,
-including `stable` and `latest` while those aliases point to 1.4 or 1.5.
-Use `clamav/clamav:1.5-unprivileged` or
-`clamav/clamav:1.5-unprivileged_base` to opt in. These variants
-are also available for the 1.4 feature version and corresponding patch
-versions, such as `1.4.7-unprivileged` and `1.5.5-unprivileged`.
-Add `_base` after `-unprivileged` when providing your own signature database
-volume. Debian aliases and ECR mirrors follow the same suffix convention.
-Existing deployments using `--user clamav --entrypoint /init-unprivileged`
-can continue to use that override on the legacy 1.4 and 1.5 tags.
+ClamAV 1.4 and 1.5 retain rootful startup on existing tags. The Debian
+preview opts into non-root startup. For ClamAV 1.5, use
+`clamav/clamav:1.5-debian-unprivileged` with preloaded signatures or
+`clamav/clamav:1.5_base-debian-unprivileged` with a database volume.
+The same suffixes apply to ClamAV 1.4 and published patch versions.
+Public ECR uses the same tags.
 
-The `unstable` and `unstable_base` images run as non-root by default. For the
-future ClamAV 1.6 release, normal 1.6 tags will be non-root by default, and
-`stable`, `latest`, and their `_base` aliases will move with that release.
+The generic Debian development tags and explicit Alpine development tags
+run as non-root by default. The planned ClamAV 1.6 release will make
+non-root startup the default for normal tags and move the `stable` and
+`latest` aliases with that release.
 
 Both Alpine and Debian unprivileged images use numeric UID:GID
 **`1000:1000`**. This is the user inside the container. Docker Engine rootless
@@ -100,7 +47,7 @@ needs to be persisted.
 docker volume create clamav-db
 docker run --rm --name clamav \
   --mount source=clamav-db,target=/var/lib/clamav \
-  clamav/clamav:1.5-unprivileged
+  clamav/clamav:1.5-debian-unprivileged
 ```
 
 For a database bind mount, create a dedicated directory writable by
@@ -111,7 +58,7 @@ For example, with a Docker-managed database volume named `clamav-db`:
 ```sh
 docker run --rm --user 0:0 --entrypoint chown \
   --mount source=clamav-db,target=/var/lib/clamav \
-  clamav/clamav:1.5-unprivileged -R 1000:1000 /var/lib/clamav
+  clamav/clamav:1.5-debian-unprivileged -R 1000:1000 /var/lib/clamav
 ```
 
 Use the equivalent host ownership change on a dedicated bind-mount directory.
@@ -157,7 +104,7 @@ or pulled from a Docker registry.
 To pull the ClamAV "unstable" image from Docker Hub, run:
 
 ```bash
-docker pull clamav/clamav:unstable
+docker pull clamav/clamav:unstable-alpine
 ```
 
 > _Tip_: Substitute `unstable` with a different version as needed.
@@ -171,7 +118,7 @@ docker run \
     --tty \
     --rm \
     --name "clam_container_01" \
-    clamav/clamav:unstable
+    clamav/clamav:unstable-alpine
 ```
 
 The above creates an interactive container with the current TTY connected to
@@ -230,7 +177,7 @@ To do so, you have two options:
    docker run -it --rm \
        --name "clam_container_01" \
        --mount source=clam_db,target=/var/lib/clamav \
-       clamav/clamav:unstable_base
+       clamav/clamav:unstable_base-alpine
    ```
 
 2. Create a [Bind Mount](https://docs.docker.com/storage/bind-mounts/) that
@@ -250,7 +197,7 @@ To do so, you have two options:
    docker run -it --rm \
        --name "clam_container_01" \
        --mount type=bind,source=/path/to/databases,target=/var/lib/clamav \
-       clamav/clamav:unstable_base
+       clamav/clamav:unstable_base-alpine
    ```
 
    > Legacy rootful images change ownership to their internal `clamav` user
@@ -305,7 +252,7 @@ as:
 ```bash
 docker run -it --rm \
     --mount type=bind,source=/path/to/scan,target=/scandir \
-    clamav/clamav:unstable \
+    clamav/clamav:unstable-alpine \
     clamscan /scandir
 ```
 
@@ -317,7 +264,7 @@ up-to-date so that you scan with the latest signatures. E.g.:
 docker run -it --rm \
     --mount type=bind,source=/path/to/scan,target=/scandir \
     --mount type=bind,source=/path/to/databases,target=/var/lib/clamav \
-    clamav/clamav:unstable_base \
+    clamav/clamav:unstable_base-alpine \
     clamscan /scandir
 ```
 
@@ -342,14 +289,14 @@ For example:
 docker run -it --rm \
     --mount type=bind,source=/path/to/scan,target=/scandir \
     --mount type=bind,source=/var/lib/docker/data/clamav/sockets/,target=/tmp
-    clamav/clamav:unstable
+    clamav/clamav:unstable-alpine
 ```
 
 ```bash
 docker run -it --rm \
     --mount type=bind,source=/path/to/scan,target=/scandir \
     --mount type=bind,source=/var/lib/docker/data/clamav/sockets/,target=/run/clamav/
-    clamav/clamav:unstable_base \
+    clamav/clamav:unstable_base-alpine \
     clamdscan /scandir
 ```
 
@@ -421,7 +368,7 @@ To update ClamAV and FreshClam configurations using environment variables, run t
 
 ```bash
 docker run --rm -e CLAMD_CONF_LogTime=no -e CLAMD_CONF_MaxThreads=5 \
-  -e FRESHCLAM_CHECKS=24 clamav/clamav:1.5-unprivileged
+  -e FRESHCLAM_CHECKS=24 clamav/clamav:1.5-debian-unprivileged
 ```
 
 ClamD uses the settings in `/run/clamav/clamd.conf`. FreshClam checks for
@@ -516,15 +463,17 @@ care is to be taken when using TCP communications.
 
 ## Container ClamD health-check
 
-Docker has the ability to run simple `ping` checks on services running inside
-containers. If `clamd` is running inside the container, Docker will on
-occasion send a `ping` to `clamd` on the default port and wait for the pong
-from `clamd`. If `clamd` fails to respond, Docker will treat this as an error.
-The healthcheck results can be viewed with `docker inspect`.
+In unprivileged images, normal service startup checks ClamD at the
+configured socket or TCP endpoint. With `CLAMAV_NO_CLAMD=true`, the
+ClamD probe is skipped. An explicit command such as `sleep 600` leaves
+the container healthy while it runs because the entrypoint skips the
+ClamD probe. A healthy status here means the custom command is running.
+Use `--no-healthcheck` for custom commands on legacy rootful images
+or when using `--entrypoint` to bypass the image entrypoint.
 
-When the container starts up, the health-check also starts up. As loading the
-virus database can take some time, there is a delay configured in the
-`Dockerfile` to try and avoid this race condition.
+The legacy rootful probe sends a ping to ClamD on port 3310. Inspect
+health-check results with `docker inspect`. Both startup modes allow time
+for ClamD to load signatures before failed probes count against health.
 
 ## Performance
 
@@ -588,7 +537,7 @@ You might do something along these lines:
        --name "clam_container_01" \
        --mount source=clam_db,target=/var/lib/clamav \
        --env 'CLAMAV_NO_FRESHCLAMD=true' \
-       clamav/clamav:unstable_base
+       clamav/clamav:unstable_base-alpine
    ```
    Wait for the first one to download the databases (if it's a new database
    volume). Then start more:
@@ -597,7 +546,7 @@ You might do something along these lines:
        --name "clam_container_02" \
        --mount source=clam_db,target=/var/lib/clamav \
        --env 'CLAMAV_NO_FRESHCLAMD=true' \
-       clamav/clamav:unstable_base
+       clamav/clamav:unstable_base-alpine
    ```
 3. Check for updates, as needed:
    ```bash

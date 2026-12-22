@@ -143,7 +143,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends tini && \
 COPY "./scripts/docker-entrypoint-unprivileged.sh" "/init-unprivileged"
 
 USER 1000:1000
-HEALTHCHECK --start-period=6m CMD [ "${CLAMAV_NO_CLAMD:-false}" = true ] || clamdscan --config-file=/run/clamav/clamd.conf --ping=1
+HEALTHCHECK --start-period=6m CMD [ -f /run/clamav/custom-command ] || [ "${CLAMAV_NO_CLAMD:-false}" = true ] || clamdscan --config-file=/run/clamav/clamd.conf --ping=1
 ENTRYPOINT [ "/usr/bin/tini", "--", "/init-unprivileged" ]
 
 FROM runtime-common AS runtime-rootful

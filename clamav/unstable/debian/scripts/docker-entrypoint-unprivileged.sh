@@ -11,13 +11,17 @@ if [ -z "${CVD_CERTS_DIR+x}" ] && [ ! -d /etc/clamav/certs ] && [ -d /usr/local/
     export CVD_CERTS_DIR=/usr/local/share/clamav/certs
 fi
 
-# Run explicit commands directly, as the image's configured user.
+runtime_dir=/run/clamav
+command_marker="$runtime_dir/custom-command"
+rm -f "$command_marker"
+
+# Explicit commands bypass daemon startup and its health probe.
 if [ "$#" -gt 0 ] && [ "${1#-}" = "$1" ] && command -v "$1" >/dev/null 2>&1; then
+    : > "$command_marker"
     exec "$@"
 fi
 
 umask 077
-runtime_dir=/run/clamav
 clamd_conf="$runtime_dir/clamd.conf"
 freshclam_conf="$runtime_dir/freshclam.conf"
 no_clamd=${CLAMAV_NO_CLAMD:-false}

@@ -1,14 +1,34 @@
 # Validate ClamAV container variants
 
-Run the runtime checks on a Linux container host for each release and distro.
-For 1.4 and 1.5, pass all four local or staging image references. For unstable,
-pass the two unprivileged image references. The test uses the preloaded image's
-database files to serve updates from a temporary private mirror.
+The credentialed release jobs build uniquely tagged candidates before they
+update any release aliases. A candidate keeps the same image index digest
+through registry validation, runtime validation and promotion. A failed check
+stops promotion. The release agents need Docker with Buildx, `jq` and access
+to the candidate repositories. They must be able to run Linux containers and
+create volumes, bind mounts and private networks.
+
+The registry check compares every platform and its digest, and requires an SBOM
+and provenance attestation for each platform. The release job also starts each
+candidate on the agent's native architecture and checks its distribution and
+user identity. In the Debian development job this validates the images that
+will own `unstable` and `unstable_base` on Docker Hub and public ECR. The Alpine
+development job promotes only `unstable-alpine` and `unstable_base-alpine`.
+
+The runtime suite runs on both development image pairs and the maintained
+Debian preview pairs. It covers final user identity, database bootstrap and
+cached startup, scanning, volume ownership and migration, config overrides,
+FreshClam notifications, restricted-container operation and custom-command
+health. For maintained Debian releases it also checks the rootful images.
+Maintain candidate tags under the release repositories' retention policy.
+
+Run the same runtime checks manually on a Linux container host with the
+candidate images pulled locally. For 1.4 and 1.5, pass the preview pair
+followed by the rootful pair. For unstable, pass only the unprivileged pair.
 
 ```sh
 clamav/tests/runtime.sh \
-  clamav:1.5.5-unprivileged_base clamav:1.5.5-unprivileged \
-  clamav:1.5.5_base clamav:1.5.5
+  clamav/clamav:1.5.5_base-debian-unprivileged clamav/clamav:1.5.5-debian-unprivileged \
+  clamav/clamav:1.5.5_base-debian clamav/clamav:1.5.5-debian
 ```
 
 Set `CONTAINER_ENGINE=podman` for Podman. The bind-mount test needs a host
@@ -16,18 +36,15 @@ filesystem accessible to the container engine and support for setting numeric
 ownership on the test directory. Set `MIRROR_IMAGE` to select a BusyBox image
 with `httpd` when using a local mirror or an offline environment.
 
-The runtime suite checks the shell examples on startup. To run that check
-on its own, use `sh clamav/tests/readme-examples.sh`.
+The runtime suite checks the shell examples on startup. To run that check on
+its own, use `sh clamav/tests/readme-examples.sh`.
 
-Run the registry check after a staging publication. Each invocation takes one
-group of tags that should refer to the same image. Run it for each combination
-of distro, runtime, and database preload state. Include the moving aliases only
-with the tag group they are meant to follow.
+For a manual registry check, pass one equivalent tag group at a time. Compare
+preloaded images and database-free base images in separate invocations.
 
 ```sh
 clamav/tests/registry.sh linux/amd64,linux/arm64,linux/ppc64le \
-  staging.example/clamav-debian:1.5.5-unprivileged \
-  staging.example/clamav-debian:1.5-unprivileged \
-  staging.example/clamav:1.5.5-unprivileged-debian \
-  mirror.example/clamav:1.5.5-unprivileged-debian
+  clamav/clamav:1.5.5-debian-unprivileged \
+  clamav/clamav:1.5-debian-unprivileged \
+  public.ecr.aws/cisco/clamav/clamav:1.5.5-debian-unprivileged
 ```

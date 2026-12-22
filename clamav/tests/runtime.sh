@@ -139,6 +139,13 @@ done
     test -s /var/lib/clamav/main.cvd || test -s /var/lib/clamav/main.cld
 '
 
+echo 'Checking health for an explicit command with no ClamD daemon'
+start custom-command --network none --cap-drop ALL --security-opt no-new-privileges "$preloaded" \
+    sh -ec 'test "$(id -u)" -eq 1000; trap "exit 0" TERM; while :; do sleep 1; done'
+wait_for healthy "$container"
+"$engine" exec "$container" test ! -e /run/clamav/clamd.conf
+stop_cleanly custom
+
 echo 'Checking cached startup, TCP health, scanning, and restricted service processes'
 start cached --network none --cap-drop ALL --security-opt no-new-privileges \
     -e CLAMD_CONF_LocalSocket= -e CLAMD_CONF_TCPSocket=13310 \
