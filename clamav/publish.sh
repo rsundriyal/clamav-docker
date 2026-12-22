@@ -20,7 +20,6 @@ fi
 
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
-candidate="candidate-$distro-$version-${BUILD_NUMBER}-$(date +%s)-$$"
 
 build_candidate() {
     name=$1
@@ -34,8 +33,8 @@ build_candidate() {
         --annotation "org.opencontainers.image.version=$version" \
         --annotation "org.opencontainers.image.ref.name=$CLAMAV_SOURCE_REF" \
         --annotation "org.opencontainers.image.created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-        --tag "$image_repo:$candidate-$name" --tag "$ecr_repo:$candidate-$name" \
-        --metadata-file "$scratch/$name.json" --push "$@" .
+        --output "type=image,\"name=$image_repo,$ecr_repo\",push=true,push-by-digest=true" \
+        --metadata-file "$scratch/$name.json" "$@" .
 }
 
 digest() {
