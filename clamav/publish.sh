@@ -1,5 +1,5 @@
 #!/bin/sh
-# Run from the source checkout after the release job authenticates to both registries.
+# Run from the source checkout after the release job authenticates to its registries.
 set -eu
 
 distro=$1
@@ -10,6 +10,8 @@ image_repo=$5
 legacy_repo=$6
 ecr_repo=$7
 moving_aliases=$8
+: "${image_repo:?An image repository is required}"
+export_repositories="$image_repo${ecr_repo:+,$ecr_repo}"
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 native_platform=$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')
 export DOCKER_DEFAULT_PLATFORM="$native_platform"
@@ -24,7 +26,7 @@ trap 'rm -rf "$scratch"' EXIT
 build_candidate() {
     name=$1
     shift
-    docker buildx build --no-cache --platform "$platforms" \
+    docker buildx build --platform "$platforms" \
         --sbom=true --provenance "mode=max,builder-id=${BUILD_URL}" \
         --annotation "org.opencontainers.image.base.name=$base_image" \
         --annotation "org.cisco.clamav.image.build-number=$BUILD_NUMBER" \
@@ -33,7 +35,7 @@ build_candidate() {
         --annotation "org.opencontainers.image.version=$version" \
         --annotation "org.opencontainers.image.ref.name=$CLAMAV_SOURCE_REF" \
         --annotation "org.opencontainers.image.created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-        --output "type=image,\"name=$image_repo,$ecr_repo\",push=true,push-by-digest=true" \
+        --output "type=image,\"name=$export_repositories\",push=true,push-by-digest=true" \
         --metadata-file "$scratch/$name.json" "$@" .
 }
 
@@ -44,8 +46,10 @@ digest() {
 build_pair() {
     runtime=$1
     require_database=$2
-    build_candidate "$runtime-base" --target "runtime-$runtime" --build-arg "BASE_IMAGE=$base_image"
-    build_candidate "$runtime-preloaded" -f Dockerfile.add-db \
+    shift 2
+    build_candidate "$runtime-base" "$@" --target "runtime-$runtime" --build-arg "BASE_IMAGE=$base_image"
+    # Download current signatures even when the base image digest has not changed.
+    build_candidate "$runtime-preloaded" --no-cache -f Dockerfile.add-db \
         --build-arg "BASE_IMAGE=$image_repo@$(digest "$runtime-base")" \
         --build-arg "REQUIRE_DATABASE=$require_database"
 }
@@ -56,8 +60,10 @@ validate_pair() {
     for form in base preloaded; do
         image_digest=$(digest "$runtime-$form")
         image="$image_repo@$image_digest"
+        set -- "$image"
+        if [ -n "$ecr_repo" ]; then set -- "$@" "$ecr_repo@$image_digest"; fi
         CLAMAV_EXPECT_UID="$expected_user" \
-            "$script_dir/tests/registry.sh" "$platforms" "$image" "$ecr_repo@$image_digest"
+            "$script_dir/tests/registry.sh" "$platforms" "$@"
         docker pull --platform "$native_platform" "$image"
         [ "$(docker run --rm --network none --entrypoint id "$image" -u)" = "$expected_user" ]
         docker run --rm --network none --entrypoint sh "$image" -ec '
@@ -79,6 +85,8 @@ promote() (
     source_digest=$1
     source_repo=$2
     shift 2
+    # Staging jobs can omit the mirror repository.
+    if [ -z "$source_repo" ]; then return 0; fi
     # Every destination is a single tag argument. Keep the validated image index and attestations.
     for tag do
         docker buildx imagetools create --tag "$tag" "$source_repo@$source_digest"
@@ -87,7 +95,7 @@ promote() (
 )
 
 if [ "$version" = unstable ]; then
-    build_pair unprivileged true
+    build_pair unprivileged true --no-cache
     validate_pair unprivileged 1000
     "$script_dir/tests/runtime.sh" "$image_repo@$(digest unprivileged-base)" \
         "$image_repo@$(digest unprivileged-preloaded)"
@@ -109,10 +117,11 @@ if [ "$version" = unstable ]; then
     exit 0
 fi
 
-build_pair rootful false
+build_pair rootful false --no-cache
 validate_pair rootful 0
 if [ "$distro" = debian ]; then
-    build_pair unprivileged true
+    # Reuse the builder and runtime-common stages from the fresh rootful build.
+    build_pair unprivileged true --no-cache-filter runtime-unprivileged
     validate_pair unprivileged 1000
     "$script_dir/tests/runtime.sh" "$image_repo@$(digest unprivileged-base)" \
         "$image_repo@$(digest unprivileged-preloaded)" "$image_repo@$(digest rootful-base)" \

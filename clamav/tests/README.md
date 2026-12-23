@@ -1,11 +1,11 @@
 # Validate ClamAV container variants
 
-The credentialed release jobs build uniquely tagged candidates before they
-update any release aliases. A candidate keeps the same image index digest
-through registry validation, runtime validation and promotion. A failed check
-stops promotion. The release agents need Docker with Buildx, `jq` and access
-to the candidate repositories. They must be able to run Linux containers and
-create volumes, bind mounts and private networks.
+The credentialed release jobs upload candidate images by digest to the image
+repositories. They validate and promote those same image index digests, and
+only the promotion step creates release tags. A failed check stops promotion.
+The release agents need Docker with Buildx, `jq` and registry access. They must
+be able to run Linux containers and create volumes, bind mounts and private
+networks.
 
 The registry check compares every platform and its digest, and requires an SBOM
 and provenance attestation for each platform. The release job also starts each
@@ -19,7 +19,19 @@ Debian preview pairs. It covers final user identity, database bootstrap and
 cached startup, scanning, volume ownership and migration, config overrides,
 FreshClam notifications, restricted-container operation and custom-command
 health. For maintained Debian releases it also checks the rootful images.
-Maintain candidate tags under the release repositories' retention policy.
+The release repositories' retention policy should allow untagged image
+manifests to remain available until validation and promotion finish.
+
+For a maintained Debian test run, select `PUBLISH_DESTINATION=staging` in
+Jenkins. This is the default. The job uploads candidates and promotes
+distro-qualified and preview tags in `clamav/clamav-stage`. The legacy rootful
+tags go to `clamav/clamav-stage-debain`. Staging runs skip ECR.
+Select `production` to publish to the official Docker Hub and ECR repositories.
+
+The maintained Debian jobs compile ClamAV with `--no-cache` in the rootful
+base build. The preview base build reuses the shared compiler and runtime
+layers and refreshes its own runtime stage. Both preloaded builds use
+`--no-cache` to fetch current signatures.
 
 Run the same runtime checks manually on a Linux container host with the
 candidate images pulled locally. For 1.4 and 1.5, pass the preview pair
@@ -27,8 +39,8 @@ followed by the rootful pair. For unstable, pass only the unprivileged pair.
 
 ```sh
 clamav/tests/runtime.sh \
-  clamav/clamav:1.5.5_base-debian-unprivileged clamav/clamav:1.5.5-debian-unprivileged \
-  clamav/clamav:1.5.5_base-debian clamav/clamav:1.5.5-debian
+  clamav/clamav-stage:1.5.5_base-debian-unprivileged clamav/clamav-stage:1.5.5-debian-unprivileged \
+  clamav/clamav-stage-debain:1.5.5_base clamav/clamav-stage-debain:1.5.5
 ```
 
 Set `CONTAINER_ENGINE=podman` for Podman. The bind-mount test needs a host
