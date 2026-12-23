@@ -105,8 +105,10 @@ if [ "$version" = unstable ]; then
         tag=unstable
         if [ "$form" = base ]; then tag=unstable_base; fi
         if [ "$distro" = debian ]; then
-            promote "$image_digest" "$image_repo" "$image_repo:$tag" "$image_repo:$tag-debian" \
-                "$image_repo:$tag-$CLAMAV_DEBIAN_ALIAS"
+            for repo in "$image_repo" ${legacy_repo:+"$legacy_repo"}; do
+                promote "$image_digest" "$image_repo" "$repo:$tag" "$repo:$tag-debian" \
+                    "$repo:$tag-$CLAMAV_DEBIAN_ALIAS"
+            done
             promote "$image_digest" "$ecr_repo" "$ecr_repo:$tag" "$ecr_repo:$tag-debian" \
                 "$ecr_repo:$tag-$CLAMAV_DEBIAN_ALIAS"
         else

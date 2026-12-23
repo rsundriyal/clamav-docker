@@ -28,6 +28,11 @@ distro-qualified and preview tags in `clamav/clamav-stage`. The legacy rootful
 tags go to `clamav/clamav-stage-debian`. Staging runs skip ECR.
 Select `production` to publish to the official Docker Hub and ECR repositories.
 
+The Debian unstable job also defaults to `PUBLISH_DESTINATION=staging`. It
+promotes the same validated images and tags to both `clamav/clamav-stage` and
+`clamav/clamav-stage-debian`. Select `production` to publish to `clamav/clamav`
+and public ECR.
+
 The maintained Debian jobs compile ClamAV with `--no-cache` in the rootful
 base build. The preview base build reuses the shared compiler and runtime
 layers and refreshes its own runtime stage. Both preloaded builds use
