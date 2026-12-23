@@ -25,7 +25,7 @@ manifests to remain available until validation and promotion finish.
 For a maintained Debian test run, select `PUBLISH_DESTINATION=staging` in
 Jenkins. This is the default. The job uploads candidates and promotes
 distro-qualified and preview tags in `clamav/clamav-stage`. The legacy rootful
-tags go to `clamav/clamav-stage-debain`. Staging runs skip ECR.
+tags go to `clamav/clamav-stage-debian`. Staging runs skip ECR.
 Select `production` to publish to the official Docker Hub and ECR repositories.
 
 The maintained Debian jobs compile ClamAV with `--no-cache` in the rootful
@@ -40,7 +40,7 @@ followed by the rootful pair. For unstable, pass only the unprivileged pair.
 ```sh
 clamav/tests/runtime.sh \
   clamav/clamav-stage:1.5.5_base-debian-unprivileged clamav/clamav-stage:1.5.5-debian-unprivileged \
-  clamav/clamav-stage-debain:1.5.5_base clamav/clamav-stage-debain:1.5.5
+  clamav/clamav-stage-debian:1.5.5_base clamav/clamav-stage-debian:1.5.5
 ```
 
 Set `CONTAINER_ENGINE=podman` for Podman. The bind-mount test needs a host
